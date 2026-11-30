@@ -17,6 +17,31 @@ const BOOK_COLORS = [
   "#374151",
 ];
 
+
+const WINDOW_STARS: Array<[number, number, number]> = [
+  [-0.92, 0.68, 0.015],
+  [-0.62, 0.92, 0.015],
+  [-0.35, 0.55, 0.015],
+  [-0.08, 0.83, 0.015],
+  [0.22, 0.62, 0.015],
+  [0.51, 0.96, 0.015],
+  [0.78, 0.46, 0.015],
+  [0.95, 0.78, 0.015],
+  [-0.76, 0.18, 0.015],
+  [-0.42, 0.32, 0.015],
+  [-0.12, 0.08, 0.015],
+  [0.18, 0.29, 0.015],
+  [0.49, 0.12, 0.015],
+  [0.81, 0.24, 0.015],
+  [-0.9, -0.28, 0.015],
+  [-0.58, -0.08, 0.015],
+  [-0.24, -0.36, 0.015],
+  [0.09, -0.18, 0.015],
+  [0.37, -0.42, 0.015],
+  [0.68, -0.16, 0.015],
+  [0.91, -0.52, 0.015],
+];
+
 function Bookcase({
   position,
   rotationY = 0,
@@ -259,6 +284,85 @@ function ReadingTable({ x, accent }: { x: number; accent: string }) {
   );
 }
 
+
+function NightWindow({
+  position,
+  rotationY,
+  mirror = false,
+}: {
+  position: [number, number, number];
+  rotationY: number;
+  mirror?: boolean;
+}) {
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {/* Wood surround */}
+      <RoundedBox
+        args={[3.15, 2.5, 0.16]}
+        radius={0.08}
+        smoothness={3}
+        position={[0, 0, 0]}
+        castShadow
+      >
+        <meshStandardMaterial color="#4b2f1f" roughness={0.86} />
+      </RoundedBox>
+
+      {/* Deep night glass */}
+      <mesh position={[0, 0, 0.1]}>
+        <planeGeometry args={[2.85, 2.2]} />
+        <meshStandardMaterial
+          color="#061426"
+          emissive="#0b1d38"
+          emissiveIntensity={0.32}
+          roughness={0.34}
+          metalness={0.08}
+        />
+      </mesh>
+
+      {/* Moon */}
+      <mesh position={[mirror ? -0.7 : 0.7, 0.58, 0.14]}>
+        <circleGeometry args={[0.22, 24]} />
+        <meshBasicMaterial color="#dce9ff" />
+      </mesh>
+
+      {/* Stars */}
+      {WINDOW_STARS.map(([x, y, z], index) => (
+        <mesh
+          key={index}
+          position={[mirror ? -x : x, y, z + 0.13]}
+        >
+          <circleGeometry args={[index % 4 === 0 ? 0.027 : 0.018, 8]} />
+          <meshBasicMaterial
+            color={index % 5 === 0 ? "#b9d8ff" : "#f4f7ff"}
+          />
+        </mesh>
+      ))}
+
+      {/* Window mullions */}
+      <mesh position={[0, 0, 0.16]}>
+        <boxGeometry args={[0.07, 2.18, 0.05]} />
+        <meshStandardMaterial color="#5f412c" roughness={0.82} />
+      </mesh>
+
+      <mesh position={[0, 0, 0.16]}>
+        <boxGeometry args={[2.82, 0.07, 0.05]} />
+        <meshStandardMaterial color="#5f412c" roughness={0.82} />
+      </mesh>
+
+      {/* Lower sill */}
+      <RoundedBox
+        args={[3.28, 0.14, 0.38]}
+        radius={0.04}
+        smoothness={2}
+        position={[0, -1.28, 0.08]}
+        castShadow
+      >
+        <meshStandardMaterial color="#5a3a24" roughness={0.86} />
+      </RoundedBox>
+    </group>
+  );
+}
+
 function WallSconce({
   position,
 }: {
@@ -300,13 +404,26 @@ export default function Room3dLibraryEnvironment(
 ) {
   return (
     <>
-      <ambientLight intensity={0.5} />
+      <ambientLight intensity={0.42} />
 
       <directionalLight
         position={[4, 8, 5]}
-        intensity={0.78}
+        intensity={0.72}
         color="#f4e4c1"
         castShadow
+      />
+
+      {/* Cool moonlight from the side windows */}
+      <directionalLight
+        position={[-6, 5, 3]}
+        intensity={0.34}
+        color="#8fb8ff"
+      />
+
+      <directionalLight
+        position={[6, 4.5, 2.2]}
+        intensity={0.24}
+        color="#9cc5ff"
       />
 
       {/* Floor */}
@@ -327,6 +444,34 @@ export default function Room3dLibraryEnvironment(
         </mesh>
       ))}
 
+
+      {/* Moonlight patches */}
+      <mesh
+        position={[-4.7, 0.012, 2.5]}
+        rotation={[-Math.PI / 2, 0, 0]}
+      >
+        <planeGeometry args={[1.9, 2.3]} />
+        <meshBasicMaterial
+          color="#375a8f"
+          transparent
+          opacity={0.09}
+          depthWrite={false}
+        />
+      </mesh>
+
+      <mesh
+        position={[4.7, 0.012, 2.5]}
+        rotation={[-Math.PI / 2, 0, 0]}
+      >
+        <planeGeometry args={[1.9, 2.3]} />
+        <meshBasicMaterial
+          color="#375a8f"
+          transparent
+          opacity={0.08}
+          depthWrite={false}
+        />
+      </mesh>
+
       {/* Rear wall */}
       <mesh position={[0, 2.5, -4.45]} receiveShadow>
         <boxGeometry args={[12, 5, 0.1]} />
@@ -343,6 +488,36 @@ export default function Room3dLibraryEnvironment(
         <boxGeometry args={[0.1, 5, 9]} />
         <meshStandardMaterial color="#1b1512" />
       </mesh>
+
+
+      {/* Side-wall night windows */}
+      <NightWindow
+        position={[-5.86, 2.55, 2.55]}
+        rotationY={Math.PI / 2}
+      />
+
+      <NightWindow
+        position={[5.86, 2.55, 2.55]}
+        rotationY={-Math.PI / 2}
+        mirror
+      />
+
+      {/* Cool local fill near each window */}
+      <pointLight
+        position={[-4.75, 2.6, 2.55]}
+        intensity={0.35}
+        distance={4.6}
+        decay={2}
+        color="#7aa7ff"
+      />
+
+      <pointLight
+        position={[4.75, 2.6, 2.55]}
+        intensity={0.28}
+        distance={4.6}
+        decay={2}
+        color="#88b6ff"
+      />
 
       {/* Baseboards and upper trim */}
       <mesh position={[0, 0.18, -4.34]}>

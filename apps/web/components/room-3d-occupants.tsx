@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
-import { type Group } from "three";
+import { Vector3, type Group } from "three";
 
 import { useFrame } from "@react-three/fiber";
 
@@ -55,6 +55,14 @@ interface AvatarStyle {
 
   accent: string;
 }
+
+const AVATAR_MOVE_SPEED = 1.85;
+const AVATAR_ARRIVAL_EPSILON = 0.015;
+const AVATAR_ROTATION_SPEED = 7;
+const WALK_CYCLE_SPEED = 8.5;
+const WALK_ARM_SWING = 0.78;
+const WALK_LEG_SWING = 0.62;
+const LIMB_RETURN_SPEED = 10;
 
 function getAvatarStyle(avatarId?: string): AvatarStyle {
   switch (avatarId) {
@@ -240,51 +248,160 @@ function Avatar3d({
   onBubbleClick,
 }: Avatar3dProps) {
   const groupRef = useRef<Group>(null);
+  const bodyRef = useRef<Group>(null);
+  const leftArmRef = useRef<Group>(null);
+  const rightArmRef = useRef<Group>(null);
+  const leftLegRef = useRef<Group>(null);
+  const rightLegRef = useRef<Group>(null);
 
   const style = getAvatarStyle(participant.avatarId);
 
+  const initialPositionRef = useRef<[number, number, number]>([
+    position[0],
+    position[1],
+    position[2],
+  ]);
+
+  const targetPositionRef = useRef(new Vector3(...position));
+  const targetBodyRotationRef = useRef(bodyRotationY);
+
   /*
-
-   * Each avatar receives a deterministic phase
-
-   * so everyone does not bob in perfect sync.
-
+   * The first render should appear at the authoritative seat immediately.
+   * Later seat changes only update the target. The rendered avatar then moves
+   * toward that target without changing server-authoritative room state.
    */
+  useEffect(() => {
+    targetPositionRef.current.set(position[0], position[1], position[2]);
+  }, [position[0], position[1], position[2]]);
 
+  useEffect(() => {
+    targetBodyRotationRef.current = bodyRotationY;
+  }, [bodyRotationY]);
+
+  /*
+   * Each avatar receives a deterministic phase so everyone does not bob in
+   * perfect sync.
+   */
   const phase =
     participant.userId
-
       .split("")
-
       .reduce((total, character) => total + character.charCodeAt(0), 0) % 10;
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, delta) => {
     const group = groupRef.current;
+    const body = bodyRef.current;
 
     if (!group) {
       return;
     }
 
+    const target = targetPositionRef.current;
+
+    const dx = target.x - group.position.x;
+    const dy = target.y - group.position.y;
+    const dz = target.z - group.position.z;
+    const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const moving = distance > AVATAR_ARRIVAL_EPSILON;
+
+    if (!moving) {
+      group.position.set(target.x, target.y, target.z);
+    } else {
+      const step = Math.min(distance, AVATAR_MOVE_SPEED * delta);
+      const ratio = step / distance;
+
+      group.position.x += dx * ratio;
+      group.position.y += dy * ratio;
+      group.position.z += dz * ratio;
+    }
+
     /*
-
-     * Very subtle idle movement.
-
-     *
-
-     * The base y coordinate remains stable;
-
-     * only the visual avatar group moves.
-
+     * Keep the existing subtle idle motion on the avatar body rather than the
+     * root movement group. While moving, the bob becomes slightly stronger so
+     * the walk does not look like a rigid glide.
      */
+    if (body) {
+      const idleBob =
+        Math.sin(clock.elapsedTime * 1.5 + phase) * 0.025;
 
-    group.position.y =
-      position[1] + Math.sin(clock.elapsedTime * 1.5 + phase) * 0.025;
+      const walkingBob = moving
+        ? Math.abs(Math.sin(clock.elapsedTime * WALK_CYCLE_SPEED)) * 0.055
+        : 0;
+
+      body.position.y = idleBob + walkingBob;
+
+      /*
+       * While walking, face the direction of travel. Once the destination is
+       * reached, rotate back toward the seat's environment-defined orientation.
+       */
+      const desiredRotationY =
+        moving && Math.abs(dx) + Math.abs(dz) > 0.0001
+          ? Math.atan2(dx, dz)
+          : targetBodyRotationRef.current;
+
+      const currentY = body.rotation.y;
+
+      let difference = desiredRotationY - currentY;
+
+      while (difference > Math.PI) {
+        difference -= Math.PI * 2;
+      }
+
+      while (difference < -Math.PI) {
+        difference += Math.PI * 2;
+      }
+
+      const maxRotationStep = AVATAR_ROTATION_SPEED * delta;
+
+      if (Math.abs(difference) <= maxRotationStep) {
+        body.rotation.y = desiredRotationY;
+      } else {
+        body.rotation.y += Math.sign(difference) * maxRotationStep;
+      }
+
+      const targetLean = moving
+        ? Math.sin(clock.elapsedTime * WALK_CYCLE_SPEED + phase) * 0.035
+        : 0;
+
+      body.rotation.z +=
+        (targetLean - body.rotation.z) * Math.min(1, 8 * delta);
+    }
+
+    /*
+     * Arms and legs swing in opposite pairs only while the avatar is actually
+     * travelling between authoritative seats. When movement stops, every limb
+     * eases back to its neutral pose.
+     */
+    const walkPhase = clock.elapsedTime * WALK_CYCLE_SPEED + phase;
+    const armSwing = moving ? Math.sin(walkPhase) * WALK_ARM_SWING : 0;
+    const legSwing = moving ? Math.sin(walkPhase) * WALK_LEG_SWING : 0;
+
+    const returnAmount = Math.min(1, LIMB_RETURN_SPEED * delta);
+
+    if (leftArmRef.current) {
+      leftArmRef.current.rotation.x +=
+        (armSwing - leftArmRef.current.rotation.x) * returnAmount;
+    }
+
+    if (rightArmRef.current) {
+      rightArmRef.current.rotation.x +=
+        (-armSwing - rightArmRef.current.rotation.x) * returnAmount;
+    }
+
+    if (leftLegRef.current) {
+      leftLegRef.current.rotation.x +=
+        (-legSwing - leftLegRef.current.rotation.x) * returnAmount;
+    }
+
+    if (rightLegRef.current) {
+      rightLegRef.current.rotation.x +=
+        (legSwing - rightLegRef.current.rotation.x) * returnAmount;
+    }
   });
 
   return (
     <group
       ref={groupRef}
-      position={position}
+      position={initialPositionRef.current}
       onClick={(event) => {
         event.stopPropagation();
         onClick?.();
@@ -316,7 +433,7 @@ function Avatar3d({
         <meshBasicMaterial color="#000000" transparent opacity={0.3} />
       </mesh>
 
-      <group rotation={[0, bodyRotationY, 0]}>
+      <group ref={bodyRef} rotation={[0, bodyRotationY, 0]}>
         {/* Torso */}
 
         <RoundedBox
@@ -361,55 +478,69 @@ function Avatar3d({
           <meshStandardMaterial color={style.accent} />
         </mesh>
 
-        {/* Left arm */}
+        {/* Left arm — pivot from shoulder */}
 
-        <RoundedBox
-          args={[0.18, 0.55, 0.18]}
-          radius={0.08}
-          smoothness={4}
-          position={[-0.4, 0.84, 0]}
+        <group
+          ref={leftArmRef}
+          position={[-0.4, 1.08, 0]}
           rotation={[0, 0, -0.12]}
-          castShadow
         >
-          <meshStandardMaterial color={style.body} />
-        </RoundedBox>
+          <RoundedBox
+            args={[0.18, 0.55, 0.18]}
+            radius={0.08}
+            smoothness={4}
+            position={[0, -0.24, 0]}
+            castShadow
+          >
+            <meshStandardMaterial color={style.body} />
+          </RoundedBox>
+        </group>
 
-        {/* Right arm */}
+        {/* Right arm — pivot from shoulder */}
 
-        <RoundedBox
-          args={[0.18, 0.55, 0.18]}
-          radius={0.08}
-          smoothness={4}
-          position={[0.4, 0.84, 0]}
+        <group
+          ref={rightArmRef}
+          position={[0.4, 1.08, 0]}
           rotation={[0, 0, 0.12]}
-          castShadow
         >
-          <meshStandardMaterial color={style.body} />
-        </RoundedBox>
+          <RoundedBox
+            args={[0.18, 0.55, 0.18]}
+            radius={0.08}
+            smoothness={4}
+            position={[0, -0.24, 0]}
+            castShadow
+          >
+            <meshStandardMaterial color={style.body} />
+          </RoundedBox>
+        </group>
 
-        {/* Left leg */}
+        {/* Left leg — pivot from hip */}
 
-        <RoundedBox
-          args={[0.22, 0.5, 0.24]}
-          radius={0.08}
-          smoothness={4}
-          position={[-0.18, 0.28, 0.17]}
-          castShadow
-        >
-          <meshStandardMaterial color={style.body} />
-        </RoundedBox>
+        <group ref={leftLegRef} position={[-0.18, 0.52, 0.17]}>
+          <RoundedBox
+            args={[0.22, 0.5, 0.24]}
+            radius={0.08}
+            smoothness={4}
+            position={[0, -0.24, 0]}
+            castShadow
+          >
+            <meshStandardMaterial color={style.body} />
+          </RoundedBox>
+        </group>
 
-        {/* Right leg */}
+        {/* Right leg — pivot from hip */}
 
-        <RoundedBox
-          args={[0.22, 0.5, 0.24]}
-          radius={0.08}
-          smoothness={4}
-          position={[0.18, 0.28, 0.17]}
-          castShadow
-        >
-          <meshStandardMaterial color={style.body} />
-        </RoundedBox>
+        <group ref={rightLegRef} position={[0.18, 0.52, 0.17]}>
+          <RoundedBox
+            args={[0.22, 0.5, 0.24]}
+            radius={0.08}
+            smoothness={4}
+            position={[0, -0.24, 0]}
+            castShadow
+          >
+            <meshStandardMaterial color={style.body} />
+          </RoundedBox>
+        </group>
 
         {/* Online indicator */}
 
